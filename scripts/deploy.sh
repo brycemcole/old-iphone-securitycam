@@ -26,6 +26,8 @@ echo "Copying $DEB..."
 sshpass -p "$DEVICE_PASS" scp \
   -o StrictHostKeyChecking=no \
   -o UserKnownHostsFile=/dev/null \
+  -o PreferredAuthentications=password \
+  -o PubkeyAuthentication=no \
   "$DEB" "$DEVICE_USER@$DEVICE_IP:/var/root/"
 
 BASE="$(basename "$DEB")"

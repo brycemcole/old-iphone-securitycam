@@ -10,6 +10,7 @@ const PROJECT = path.resolve(__dirname, '..');
 const SCRYPTED_HOME = path.join(HOME, '.scrypted');
 const HOST = process.env.SCRYPTED_HOST || '127.0.0.1:10443';
 const DEVICE_NAME = process.env.IPHONE_SECURITYCAM_NAME || 'iPhone SE SecurityCam';
+const MODEL = process.env.IPHONE_SECURITYCAM_MODEL || 'iPhone SE';
 const BONJOUR_TYPE = '_oldiphonecam._tcp';
 const FFPROBE = findCommand('ffprobe');
 const DISCOVERED_PHONE = discoverPhoneHost();
@@ -204,7 +205,8 @@ function configuredScript() {
   return fs.readFileSync(SCRIPT_PATH, 'utf8')
     .replace(/const RTSP_URL = .*;/, `const RTSP_URL = ${JSON.stringify(RTSP_URL)};`)
     .replace(/const STATUS_URL = .*;/, `const STATUS_URL = ${JSON.stringify(STATUS_URL)};`)
-    .replace(/const SNAPSHOT_URL = .*;/, `const SNAPSHOT_URL = ${JSON.stringify(SNAPSHOT_URL)};`);
+    .replace(/const SNAPSHOT_URL = .*;/, `const SNAPSHOT_URL = ${JSON.stringify(SNAPSHOT_URL)};`)
+    .replace(/const MODEL = .*;/, `const MODEL = ${JSON.stringify(MODEL)};`);
 }
 
 function findDevices(state) {
@@ -293,7 +295,7 @@ async function configureHomeKitAndHksv(device, report) {
     ['homekit:standalone', true],
     ['homekit:rtpSender', 'FFmpeg'],
     ['homekit:debugMode', []],
-    ['prebuffer:noAudio', true],
+    ['prebuffer:noAudio', false],
     ['prebuffer:enabledStreams', ['RTSP H.264']],
   ];
 

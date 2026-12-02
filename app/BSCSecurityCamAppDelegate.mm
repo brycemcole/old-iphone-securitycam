@@ -1,5 +1,6 @@
 #import "BSCSecurityCamAppDelegate.h"
 #import "BSCModeController.h"
+#import "BSCAudioCapture.h"
 #import "../shared/BSCModeState.h"
 #import <AVFoundation/AVFoundation.h>
 #import <dlfcn.h>
@@ -120,14 +121,20 @@ static const uint32_t BSCIOPMAssertionLevelOn = 255;
 		return;
 	}
 
-	NSError *sessionError = nil;
-	AVAudioSession *session = [AVAudioSession sharedInstance];
-	[session setCategory:AVAudioSessionCategoryPlayback
-			 withOptions:AVAudioSessionCategoryOptionMixWithOthers
-				   error:&sessionError];
-	[session setActive:YES error:&sessionError];
-	if (sessionError) {
-		NSLog(@"[SecurityCam] keepalive audio session error: %@", sessionError);
+	if ([BSCAudioCapture isEnabledInState:[BSCModeState currentState]]) {
+		// Same session as the microphone capture: setting plain Playback here
+		// would stop the recording whenever the app comes back to the front.
+		[BSCAudioCapture configureSharedAudioSession];
+	} else {
+		NSError *sessionError = nil;
+		AVAudioSession *session = [AVAudioSession sharedInstance];
+		[session setCategory:AVAudioSessionCategoryPlayback
+				 withOptions:AVAudioSessionCategoryOptionMixWithOthers
+					   error:&sessionError];
+		[session setActive:YES error:&sessionError];
+		if (sessionError) {
+			NSLog(@"[SecurityCam] keepalive audio session error: %@", sessionError);
+		}
 	}
 
 	AVAudioEngine *engine = [AVAudioEngine new];

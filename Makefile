@@ -11,10 +11,11 @@ SecurityCam_FILES = \
 	app/BSCModeController.mm \
 	app/BSCBonjourPublisher.mm \
 	app/BSCVideoEncoder.mm \
+	app/BSCAudioCapture.mm \
 	app/BSCRTSPServer.mm \
 	app/BSCHTTPServer.mm \
 	shared/BSCModeState.m
-SecurityCam_FRAMEWORKS = UIKit Foundation AVFoundation VideoToolbox CoreMedia CoreVideo CoreImage
+SecurityCam_FRAMEWORKS = UIKit Foundation AVFoundation AudioToolbox VideoToolbox CoreMedia CoreVideo CoreImage
 SecurityCam_CFLAGS = -fobjc-arc -fno-objc-msgsend-selector-stubs
 SecurityCam_CODESIGN_FLAGS = -Sentitlements.plist
 SecurityCam_RESOURCE_DIRS = Resources

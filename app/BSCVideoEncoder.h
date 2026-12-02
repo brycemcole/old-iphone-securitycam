@@ -22,6 +22,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)stop;
 - (nullable NSData *)latestJPEGSnapshot;
 
+/// Timestamped capture/encoder events (survives encoder restarts), newest last.
++ (NSArray<NSString *> *)recentEvents;
++ (void)recordEvent:(NSString *)event;
+/// Encode error totals: count, lastStatus (OSStatus), lastAt (unix time).
++ (NSDictionary *)encodeErrorSummary;
+
 @end
 
 NS_ASSUME_NONNULL_END

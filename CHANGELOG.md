@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- Adds optional sound, off by default: `camera-mode set AudioEnabled 1` turns it on (then restart camera mode). The RTSP server has no authentication, so anyone who can reach the phone on the network can listen; enable it only on a network you trust. With it on, the RTSP stream gets a second track (`trackID=1`): the microphone (the rear one, next to the camera, where the phone has one) as G.711 mu-law, 8 kHz mono, 20 ms packets. PCMU plays in WebRTC as it is, so Home Assistant's live view needs no transcoding; Scrypted transcodes it for HomeKit.
+- The microphone asks for permission once on the phone. Video never waits for audio: a denied or failed microphone leaves a video-only stream.
+- With `AudioEnabled` off the SDP has no audio track and the microphone is never opened.
+- `/status` reports `audio` (permission, running, packets, `levelDb`, input, lastEvent).
+- The RTSP server now honours the client's interleaved channels and handles requests pipelined in one packet.
+
+## 0.3.4
+
+- Fixes RTP timestamps freezing at 0xFFFFFFFF once the phone has been up for 13.26 h. The capture clock (seconds since boot) times 90 kHz overflowed uint32 and the cast saturated, so every frame had the same timestamp: Home Assistant logged "No dts in 7 consecutive packets" and Scrypted/HomeKit live view failed until the phone was rebooted. Timestamps now count from the first frame and wrap modulo 2^32.
+
 ## 0.3.2
 
 - Adds a no-idle-sleep power assertion while camera mode is active.

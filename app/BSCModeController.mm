@@ -1,6 +1,7 @@
 #import "BSCModeController.h"
 #import "BSCBonjourPublisher.h"
 #import "BSCVideoEncoder.h"
+#import "BSCAudioCapture.h"
 #import "BSCRTSPServer.h"
 #import "BSCHTTPServer.h"
 #import "../shared/BSCModeState.h"
@@ -10,8 +11,9 @@
 #import <netinet/in.h>
 #import <UIKit/UIKit.h>
 
-@interface BSCModeController () <BSCVideoEncoderDelegate>
+@interface BSCModeController () <BSCVideoEncoderDelegate, BSCAudioCaptureDelegate>
 @property (nonatomic, strong) BSCVideoEncoder *encoder;
+@property (nonatomic, strong) BSCAudioCapture *audioCapture;
 @property (nonatomic, strong) BSCRTSPServer *rtspServer;
 @property (nonatomic, strong) BSCHTTPServer *httpServer;
 @property (nonatomic, strong) BSCBonjourPublisher *bonjourPublisher;
@@ -82,6 +84,8 @@ static NSString *BSCLocalWiFiAddress(void) {
 
 	self.startedAt = [NSDate date];
 	self.rtspServer = [[BSCRTSPServer alloc] initWithPort:(uint16_t)rtspPort fps:(int)fps];
+	BOOL audioEnabled = [BSCAudioCapture isEnabledInState:state];
+	self.rtspServer.audioEnabled = audioEnabled;
 	if (![self.rtspServer start:error]) {
 		return NO;
 	}
@@ -100,6 +104,13 @@ static NSString *BSCLocalWiFiAddress(void) {
 		[self.httpServer stop];
 		[self.rtspServer stop];
 		return NO;
+	}
+
+	if (audioEnabled) {
+		// A microphone failure must never take video down: audio runs on its own.
+		self.audioCapture = [BSCAudioCapture new];
+		self.audioCapture.delegate = self;
+		[self.audioCapture start];
 	}
 
 	self.bonjourPublisher = [BSCBonjourPublisher new];
@@ -138,6 +149,8 @@ static NSString *BSCLocalWiFiAddress(void) {
 		self.networkMonitorTimer = nil;
 	}
 	[self.bonjourPublisher stop];
+	[self.audioCapture stop];
+	self.audioCapture = nil;
 	[self.encoder stop];
 	[self.httpServer stop];
 	[self.rtspServer stop];
@@ -180,6 +193,7 @@ static NSString *BSCLocalWiFiAddress(void) {
 }
 
 - (void)checkEncoderProgress {
+	[self.audioCapture checkHealth];
 	if (self.thermalPaused || ![BSCModeState isEnabled]) {
 		return;
 	}
@@ -209,6 +223,7 @@ static NSString *BSCLocalWiFiAddress(void) {
 	self.lastEncoderRestartAt = [NSDate date];
 	self.lastError = reason;
 	NSLog(@"[SecurityCam] %@", reason);
+	[BSCVideoEncoder recordEvent:[NSString stringWithFormat:@"encoder restart: %@", reason]];
 
 	[self.encoder stop];
 	self.encoder = nil;
@@ -303,6 +318,8 @@ static NSString *BSCLocalWiFiAddress(void) {
 	status[@"bundleIdentifier"] = BSCBundleIdentifier;
 	status[@"uptimeSeconds"] = self.startedAt ? @([[NSDate date] timeIntervalSinceDate:self.startedAt]) : @0;
 	status[@"encodedFrames"] = @(self.encodedFrames);
+	status[@"captureEvents"] = [BSCVideoEncoder recentEvents];
+	status[@"encodeErrors"] = [BSCVideoEncoder encodeErrorSummary];
 	status[@"captureRunning"] = @([self.encoder isCaptureRunning]);
 	status[@"lastCaptureEvent"] = self.encoder.lastCaptureEvent ?: @"";
 	status[@"thermalPaused"] = @(self.thermalPaused);
@@ -336,6 +353,18 @@ static NSString *BSCLocalWiFiAddress(void) {
 	status[@"powerProfile"] = state[@"PowerProfile"] ?: @"balanced";
 	status[@"servicePolicy"] = state[@"ServicePolicy"] ?: @"camera-network-safe";
 	status[@"keepAliveMode"] = state[@"KeepAliveMode"] ?: @"silent-audio";
+	BSCAudioCapture *audio = self.audioCapture;
+	status[@"audio"] = @{
+		@"enabled": @(audio != nil),
+		@"codec": @"PCMU/8000",
+		@"permission": audio.permission ?: @"",
+		@"running": @(audio.isRunning),
+		@"packets": @(audio.packetCount),
+		@"lastPacketAt": @(audio.lastPacketAt),
+		@"levelDb": @(audio.levelDB),
+		@"input": audio.inputDescription ?: @"",
+		@"lastEvent": audio.lastEvent ?: @"",
+	};
 	status[@"desired"] = @{
 		@"width": state[@"DesiredWidth"] ?: @1280,
 		@"height": state[@"DesiredHeight"] ?: @720,
@@ -358,6 +387,10 @@ static NSString *BSCLocalWiFiAddress(void) {
 		}
 	}
 	return @"unknown";
+}
+
+- (void)audioCaptureDidCapturePCMU:(NSData *)pcmu {
+	[self.rtspServer broadcastAudioPCMU:pcmu];
 }
 
 - (void)videoEncoderDidUpdateSPS:(NSData *)sps pps:(NSData *)pps {

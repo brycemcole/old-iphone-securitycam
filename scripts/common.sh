@@ -3,10 +3,13 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-if [[ -f "$PROJECT/.env" ]]; then
+# ENV_FILE selects a per-phone config (e.g. ENV_FILE=.env.se2); defaults to .env.
+ENV_FILE="${ENV_FILE:-$PROJECT/.env}"
+[[ "$ENV_FILE" = /* ]] || ENV_FILE="$PROJECT/$ENV_FILE"
+if [[ -f "$ENV_FILE" ]]; then
   set -a
-  # shellcheck disable=SC1091
-  source "$PROJECT/.env"
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
   set +a
 fi
 
@@ -14,6 +17,18 @@ DEVICE_IP="${DEVICE_IP:-}"
 DEVICE_USER="${DEVICE_USER:-root}"
 DEVICE_PASS="${DEVICE_PASS:-alpine}"
 LAUNCH_DAEMON_PLIST="/Library/LaunchDaemons/com.github.bryce.securitycamd.plist"
+
+# Drop-in replacement for `sshpass -p PASS cmd...`. Real sshpass races with the
+# post-quantum warning newer OpenSSH clients print and intermittently sends a
+# garbled password; SSH_ASKPASS hands it to ssh/scp directly instead.
+sshpass() {
+  local pass=""
+  if [[ "${1:-}" == "-p" ]]; then
+    pass="$2"
+    shift 2
+  fi
+  SECURITYCAM_SSH_PASS="$pass" SSH_ASKPASS="$SCRIPT_DIR/askpass.sh" SSH_ASKPASS_REQUIRE=force DISPLAY="${DISPLAY:-:0}" "$@"
+}
 
 require_command() {
   local name="$1"

@@ -39,7 +39,7 @@ If `DEVICE_IP`, `IPHONE_SECURITYCAM_HOST`, and explicit stream URLs are omitted,
 - Uses the phone RTSP endpoint for H.264 live video.
 - Installs `@scrypted/prebuffer-mixin` if missing.
 - Enables Rebroadcast/Prebuffer for `RTSP H.264`.
-- Sets `prebuffer:noAudio=true` because the phone stream is video-only.
+- Sets `prebuffer:noAudio=false`: since 0.4.0 the phone stream can carry G.711 mu-law audio (`trackID=1`, opt-in with `camera-mode set AudioEnabled 1`). HomeKit only takes Opus or AAC-ELD, so the HomeKit plugin transcodes the audio; video stays copied.
 - Sets HomeKit standalone accessory mode.
 - Sets HomeKit RTP sender to `FFmpeg` for stability.
 - Uses Bonjour discovery when no static host is provided.

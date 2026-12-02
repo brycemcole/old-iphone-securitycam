@@ -25,7 +25,84 @@
 @property (nonatomic, assign) CFAbsoluteTime lastMotionSampleTime;
 @end
 
+static char kBSCCaptureQueueKey;
+static NSMutableArray<NSString *> *BSCCaptureEventHistory;
+static const NSUInteger kBSCCaptureEventHistoryLimit = 40;
+static NSUInteger BSCEncodeErrorCount;
+static OSStatus BSCLastEncodeError;
+static NSTimeInterval BSCLastEncodeErrorAt;
+
 @implementation BSCVideoEncoder
+
+@synthesize lastCaptureEvent = _lastCaptureEvent;
+
++ (void)recordEvent:(NSString *)event {
+	if (!event.length) {
+		return;
+	}
+	NSString *entry = [NSString stringWithFormat:@"%.0f %@", [[NSDate date] timeIntervalSince1970], event];
+	@synchronized ([BSCVideoEncoder class]) {
+		if (!BSCCaptureEventHistory) {
+			BSCCaptureEventHistory = [NSMutableArray array];
+		}
+		[BSCCaptureEventHistory addObject:entry];
+		if (BSCCaptureEventHistory.count > kBSCCaptureEventHistoryLimit) {
+			[BSCCaptureEventHistory removeObjectsInRange:NSMakeRange(0, BSCCaptureEventHistory.count - kBSCCaptureEventHistoryLimit)];
+		}
+	}
+}
+
++ (NSArray<NSString *> *)recentEvents {
+	@synchronized ([BSCVideoEncoder class]) {
+		return [BSCCaptureEventHistory copy] ?: @[];
+	}
+}
+
++ (NSDictionary *)encodeErrorSummary {
+	@synchronized ([BSCVideoEncoder class]) {
+		return @{
+			@"count": @(BSCEncodeErrorCount),
+			@"lastStatus": @(BSCLastEncodeError),
+			@"lastAt": @(BSCLastEncodeErrorAt),
+		};
+	}
+}
+
++ (void)recordEncodeError:(OSStatus)status stage:(NSString *)stage {
+	BOOL firstOfRun = NO;
+	@synchronized ([BSCVideoEncoder class]) {
+		firstOfRun = (BSCLastEncodeError != status) || ([[NSDate date] timeIntervalSince1970] - BSCLastEncodeErrorAt > 30.0);
+		BSCEncodeErrorCount += 1;
+		BSCLastEncodeError = status;
+		BSCLastEncodeErrorAt = [[NSDate date] timeIntervalSince1970];
+	}
+	if (firstOfRun) {
+		[self recordEvent:[NSString stringWithFormat:@"encode error %@ status=%d", stage, (int)status]];
+	}
+}
+
+- (void)setLastCaptureEvent:(NSString *)lastCaptureEvent {
+	@synchronized (self) {
+		_lastCaptureEvent = [lastCaptureEvent copy];
+	}
+	[BSCVideoEncoder recordEvent:lastCaptureEvent];
+}
+
+- (NSString *)lastCaptureEvent {
+	@synchronized (self) {
+		return _lastCaptureEvent;
+	}
+}
+
+// Runs the block on the capture queue, inline if we are already on it.
+// dispatch_sync onto the current serial queue traps in libdispatch.
+- (void)performOnCaptureQueueSync:(dispatch_block_t)block {
+	if (dispatch_get_specific(&kBSCCaptureQueueKey) == (__bridge void *)self.captureQueue) {
+		block();
+	} else {
+		dispatch_sync(self.captureQueue, block);
+	}
+}
 
 - (instancetype)initWithWidth:(int)width height:(int)height fps:(int)fps bitrate:(int)bitrate {
 	self = [super init];
@@ -35,6 +112,7 @@
 		_fps = fps;
 		_bitrate = bitrate;
 		_captureQueue = dispatch_queue_create("com.github.bryce.securitycam.capture", DISPATCH_QUEUE_SERIAL);
+		dispatch_queue_set_specific(_captureQueue, &kBSCCaptureQueueKey, (__bridge void *)_captureQueue, NULL);
 		_ciContext = [CIContext contextWithOptions:nil];
 	}
 	return self;
@@ -43,12 +121,24 @@
 - (BOOL)start:(NSError **)error {
 	AVAuthorizationStatus auth = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
 	if (auth == AVAuthorizationStatusNotDetermined) {
-		dispatch_semaphore_t sema = dispatch_semaphore_create(0);
-		[AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(__unused BOOL granted) {
-			dispatch_semaphore_signal(sema);
+		// Never block the main thread here: the permission alert needs it, and
+		// blocking it makes the scene-create watchdog kill the app (0x8badf00d).
+		// Ask asynchronously and start capture once the user has answered.
+		self.lastCaptureEvent = @"awaiting camera permission";
+		__weak __typeof(self) weakSelf = self;
+		[AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+			if (!granted) {
+				NSLog(@"[SecurityCam] camera permission denied");
+				return;
+			}
+			dispatch_async(dispatch_get_main_queue(), ^{
+				NSError *startError = nil;
+				if (![weakSelf start:&startError]) {
+					NSLog(@"[SecurityCam] capture start after permission failed: %@", startError);
+				}
+			});
 		}];
-		dispatch_semaphore_wait(sema, DISPATCH_TIME_FOREVER);
-		auth = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+		return YES;
 	}
 	if (auth != AVAuthorizationStatusAuthorized) {
 		if (error) {
@@ -112,7 +202,7 @@
 }
 
 - (void)stop {
-	dispatch_sync(self.captureQueue, ^{
+	[self performOnCaptureQueueSync:^{
 		[self.captureSession stopRunning];
 		self.captureRunning = NO;
 		self.lastCaptureEvent = @"capture stopped";
@@ -128,7 +218,7 @@
 				self.latestPixelBuffer = NULL;
 			}
 		}
-	});
+	}];
 	[[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
@@ -206,6 +296,7 @@
 	OSStatus status = VTCompressionSessionEncodeFrame(self.compressionSession, pixelBuffer, pts, kCMTimeInvalid, NULL, NULL, &flags);
 	if (status != noErr) {
 		NSLog(@"[SecurityCam] VTCompressionSessionEncodeFrame failed: %d", (int)status);
+		[BSCVideoEncoder recordEncodeError:status stage:@"submit"];
 	}
 }
 
@@ -309,6 +400,9 @@ static void BSCCompressionCallback(void *outputCallbackRefCon,
 								   __unused VTEncodeInfoFlags infoFlags,
 								   CMSampleBufferRef sampleBuffer) {
 	if (status != noErr || !sampleBuffer) {
+		if (status != noErr) {
+			[BSCVideoEncoder recordEncodeError:status stage:@"output"];
+		}
 		return;
 	}
 	BSCVideoEncoder *encoder = (__bridge BSCVideoEncoder *)outputCallbackRefCon;
